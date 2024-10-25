@@ -1,157 +1,245 @@
 # Bash Lambda Runtime
 
-This is a runtime for AWS Lambda that allows functions to be written in bash.
+Custom runtime for AWS Lambda API that allows Lambdas to be written in bash, plain executables, or a pipeline combining
+both. It's packaged with `jq` and `curl` to parse Lambda events and communicate with AWS APIs, and provides access to
+AL2023's `coreutils` environment, which includes `grep`, `sed`, `awk`, `cut`, etc. Inspired by https://adamdrake.com/command-line-tools-can-be-235x-faster-than-your-hadoop-cluster.html
 
-## Overview
+## How It Works
 
-This runtime provides a familiar way to use standard Linux tools on Lambda infrastructure. It's useful for cases when
-your service can be replaced with a simple pipeline of `grep`, `sed`, `cut`, `join`, etc. Inspired by: https://adamdrake.com/command-line-tools-can-be-235x-faster-than-your-hadoop-cluster.html
+The runtime is packaged as an [AWS Lambda Layer](https://docs.aws.amazon.com/lambda/latest/dg/chapter-layers.html)
+designed to run on the [Amazon Linux 2023 OS-only
+runtime](https://docs.aws.amazon.com/lambda/latest/dg/runtimes-provided.html) (`provided.al2023`). It
+sets up [interations with the Lambda runtime](https://docs.aws.amazon.com/lambda/latest/dg/runtimes-api.html) and
+executes the defined handler file.
 
-It's also useful for software that won't need to be updated very often, as the syntax and features of bash and
-standard Linux tools can be considered stable.
+## Deployment & AWS Use
 
-## API
-
-The script specified by the lambda handler is executed on every Lambda call. The calling parameters are passed via
-stdin and can be accessed via `event="$(cat)"` in the handler. The handler's standard output is captured and sent
-directly to the calling process. Standard error is collected and substituted for standard output when the handler
-returns a non-zero exit code.
-
-### Local Execution
-
-The packaged lambda runtime can be executed locally on the AWS AL2023 image by running `make run`. This also includes
-a test lambda (source in `src-lambda/handler.sh`) that echoes some runtime information. You can replace it with a path
-to your own handler by running `make run HANDLER_DIR=/absolute/path/to/handler/dir`
-
-
-## Logging and Metrics
-
-Support for structured logs and embedded metrics format.
-
-### M_new - Create a new Metrics object.
-
-https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch_Embedded_Metric_Format_Specification.html#CloudWatch_Embedded_Metric_Format_Specification_structure_metricdefinition
-
-Usage:
+### Building from Source (Option 1)
 
 ```bash
-metrics="$(M_new "$serviceName"? "$namespace"? "$serviceType"? "$logGroupName"?)"
+# Clone the repository
+git clone https://github.com/interchecks/bash-lambda-runtime
+cd bash-lambda-runtime
+# Build the layer archive
+make
+# runtime layer archive location:
+ls build/bash-lambda-runtime-1.0.0.zip
 ```
 
-@returns new Metrics object as JSON.
+### Download Release (Option 2)
 
-### M_addMetric Add a metric value to a Metrics object.
+Download the 1.0.0 release from https://github.com/interchecks/bash-lambda-runtime/releases
 
-This will overwrite any existing value for that metric.
-
-Usage:
+### Publish Bash Runtime Layer
 
 ```bash
-metrics="$(M_addMetric "$metrics" "$metricName" "$metricValue" "$unit"? "$storageResolution"?)"
+# Retrieve `LayerVersionArn` from the output
+aws lambda publish-layer-version --layer-name bash-lambda-runtime --zip-file fileb://path-to-release.zip --compatible-runtimes provided.al2023
 ```
 
-@param metrics - Metrics object.
-
-@param metricName - the name of the metric.
-
-@param metricValue - metric value.
-
-@param unit - metric unit, defaults to NONE
-
-@param storageResolution - storage resolution, defaults to IGNORE. See https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/publishingMetrics.html#high-resolution-metrics
-
-@returns updated Metrics object as JSON.
-
-### M_addDimension - set a dimension on a Metrics object.
-
-Usage:
+### Use In Function
 
 ```bash
-metrics="$(M_addDimension "$metrics" "$dimensionName" "$dimensionValue")"
+# LAYER_VERSION_ARN is the value of `LayerVersionArn` from the publish step
+aws lambda create-function --layers "$LAYER_VERSION_ARN" ... # Use your bash script as a Lambda handler!
 ```
 
-@param metrics - Metrics object.
+## Local Development
 
-@param dimensionName - dimension name.
+Start with a basic project structure:
 
-@param dimensionValue - dimensionValue.
-
-@returns updated Metrics object as JSON.
-
-### M_addProperty - set a property on a Metrics object.
-
-Properties do not get sent to CloudWatch metrics, but can be searched by CloudWatch Logs Insights. Appropriate for
-high-cardinality values. Existing property values are overwritten.
-
-Usage:
-
-```bash
-metrics="$(M_addProperty "$metrics" "$propName" "$propValue")"
+```
+.
+├── src
+│   └── handler.sh
+└── vendor
 ```
 
-@param metrics - Metrics object.
+Extract the layer archive (obtained above from sources or releases) into `vendor/bash-lambda-runtime`, resulting in the
+following tree:
 
-@param propName - the name of the property.
+```
+.
+├── src
+│   └── handler.sh
+└── vendor
+    └── bash-lambda-runtime
+        ├── bin
+        │   ├── curl
+        │   └── jq
+        └── bootstrap
 
-@param propValue - property value.
+```
 
-@returns updated Metrics object as JSON.
+### Shell Execution
 
-### M_flush - flush a Metrics object to stdout.
+For smoke tests & quick iteration during development, it's convenient to be able to run your handler via shell. This is
+possible by sourcing the runtime and calling your handler directly:
 
-Send accumulated metrics to stdout.
+```
+source vendor/bash-lambda-runtime/bootstrap
+echo "function_input" | bash ./src/handler.sh
+```
 
-Usage:
+### SAM Execution
+
+#### Project Structure
+
+```
+.
+├── src
+│   ├── handler.sh
+│   └── Makefile        # Required for SAM build
+├── vendor
+│   └── bash-lambda-runtime
+│       ├── bin
+│       │   ├── curl
+│       │   └── jq
+│       └── bootstrap
+└── template.yaml
+```
+
+#### Setup Makefile
+
+SAM requires a Makefile in your source directory to copy handler files during build. Create `src/Makefile`:
+
+```makefile
+.PHONY: build-MyFunction
+
+# SAM build target - copy handler to artifacts directory
+build-MyFunction:
+	cp -f handler.sh $(ARTIFACTS_DIR)/
+```
+
+**Important:** Replace `MyFunction` with your actual function name from template.yaml.
+
+#### SAM Template
+
+Include the layer definition and reference it in your function:
+
+```yaml
+# template.yaml
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Example Bash Lambda Runtime
+
+Globals:
+  Function:
+    Timeout: 30
+    MemorySize: 128
+
+Resources:
+  BashRuntimeLayer:
+    Type: AWS::Serverless::LayerVersion
+    Properties:
+      LayerName: bash-runtime
+      Description: Bash Lambda runtime
+      ContentUri: ./vendor/bash-lambda-runtime/
+      CompatibleRuntimes:
+        - provided.al2023
+
+  MyFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: my-function
+      Handler: handler.sh
+      Runtime: provided.al2023
+      CodeUri: ./src/
+      Layers:
+        - !Ref BashRuntimeLayer
+
+Outputs:
+  MyFunctionArn:
+    Description: Lambda ARN
+    Value: !GetAtt MyFunction.Arn
+```
+
+#### Build and Invoke
 
 ```bash
+# Build the SAM application
+sam build
+
+# Invoke locally with an event
+sam local invoke MyFunction -e myevent.json
+
+# Start local API Gateway
+sam local start-api
+
+# Deploy to AWS
+sam deploy --guided
+```
+
+### Runtime Interface Emulator Execution
+
+The Runtime Interface Emulator is a docker image from AWS that simulates the Lambda Runtime API, used by SAM under the
+hood. Using it directly allows for CI/CD setups that only require docker. To start up a container that will respond to
+raw HTTP requests the same way as Lambda:
+
+```bash
+docker run --rm -p 9000:8080 \
+  -v vendor/bash-runtime/layer:/opt \
+  -v src:/var/task \
+  public.ecr.aws/lambda/provided:al2023 \
+  handler.sh
+```
+
+To invoke it, use `curl`:
+
+```bash
+curl -XPOST "http://localhost:9000/2015-03-31/functions/function/invocations" \
+    -d '{"event": "data"}'
+```
+
+## API Reference
+
+### Handler Contract
+
+Handlers receive the Lambda event via `stdin` and must write their response to `stdout`:
+
+```bash
+#!/bin/bash
+set -e
+
+EVENT=$(cat)
+NAME=$(echo "$EVENT" | jq -r '.name')
+
+echo "{\"message\": \"Hello, $NAME!\"}"
+```
+
+- **Exit code 0** = Success (stdout sent as response)
+- **Non-zero exit** = Error (stderr captured in error message)
+
+### Structured Logging
+
+```bash
+LOG "INFO" "Processing started"
+LOG "ERROR" "operation" "failed" "reason" "timeout"
+echo "output" | LOG "DEBUG"
+```
+
+Log levels: `TRACE`, `DEBUG`, `INFO`, `WARN`, `ERROR`
+
+### CloudWatch Embedded Metrics
+
+```bash
+metrics="$(M_new "ServiceName" "Namespace")"
+metrics="$(M_addMetric "$metrics" "RequestCount" "1" "Count")"
+metrics="$(M_addDimension "$metrics" "Environment" "prod")"
+metrics="$(M_addProperty "$metrics" "RequestId" "$REQ_ID")"
 M_flush "$metrics"
 ```
 
-@param - Metrics object.
+See [CloudWatch EMF docs](https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch_Embedded_Metric_Format_Specification.html) for details.
 
-@returns nothing.
+## Examples & Testing
 
-### LOG - Output structured CloudWatch logs.
+See [examples/basic](./examples/basic) and [examples/runtime-diags](./examples/runtime-diags) for comprehensive guides on:
+- Testing with SAM Local, Docker RIE, or direct execution
+- CI/CD integration (GitHub Actions, GitLab CI)
+- Runtime diagnostics and debugging techniques
+- Real-world handler implementations
 
-`LOG` outputs all logs to file descriptor 9, which the runtime captures and sends to CloudWatch at the end of execution.
-This is to be able to capture regular standard error from running commands and send that as the output when the handler
-returns a non-zero status. To have the logs output directly on stdout (useful when testing locally), you can define a
-wrapper:
+## License
 
-```bash
-function _log() {
-    LOG "$@" 9>&2
-}
-```
-
-Usage:
-
-```bash
-LOG "$level" "$message"
-```
-
-@param level - Log level (TRACE, DEBUG, INFO, WARN, ERROR)
-
-@param message - Log message string OR JSON object.
-
-```bash
-program_with_output | LOG "$level"
-```
-
-@param level - Log level (TRACE, DEBUG, INFO, WARN, ERROR)
-
-@param stdin (via pipe) - raw message data
-
-```bash
-LOG "$level" "$key1" "$value1" ... "$keyN" "$valueN"
-```
-
-@param level - Log level (TRACE, DEBUG, INFO, WARN, ERROR)
-
-@param key1 - First key of JSON message object.
-
-@param value1 - Value corresponding to first key.
-
-@param keyN - Nth key of JSON message object.
-
-@param valueN - Value corresponding to Nth key.
+MIT License - see [LICENSE](LICENSE) file for details.

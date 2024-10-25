@@ -1,138 +1,36 @@
-ICGS_ARTIFACTS_BUCKET?=ic-artifacts-dev
+.PHONY: all test clean veryclean
 
-SHELL=/bin/bash -o pipefail
-HANDLER_DIR?=$(PWD)/src-lambda
+BASH_LAMBDA_RUNTIME_VERSION := 1.0.0
+CURL_VERSION := 8.5.0
+JQ_VERSION := 1.7.1
 
-# Internal bookkeeping variables.
-# $(TESTDIR) contains results from previous test runs.
-TESTDIR:=.make/test
-# $(DEPLOYDIR) contains sentinel files to mark deployments.
-DEPLOYDIR:=.make/deploy
-# $(DOCKERDIR) contains sentinel files to mark docker image builds.
-DOCKERDIR:=.make/docker
+BUILD_DIR := build
+LAYER_DIR := build/layer
+LAYER_ZIP := $(BUILD_DIR)/bash-lambda-runtime-$(BASH_LAMBDA_RUNTIME_VERSION).zip
+TESTRESULT_DIR := build/test-results
+TEST_DIR := test-sh
 
-$(TESTDIR) $(DEPLOYDIR) $(DOCKERDIR):
-	[ ! -d $@ ] && mkdir $@
+all: test $(LAYER_ZIP)
 
-.PHONY: terraform deploy dist clean run all veryclean
-
-# Common targets
-
-# Build everything
-all: dist
-
-# Build and package everything for distribution.
-dist: dist/al2023-bash-lambda-runtime.zip dist/al2023-bash-lambda-runtime-full.zip dist/aws-cli-layer.zip dist/jq
-
-# Run tests
-test: $(TESTDIR)/test-metrics $(TESTDIR)/test-log
-
-# Deploy artifacts to $(ICGS_ARTIFACTS_BUCKET)
-deploy: $(DEPLOYDIR)/al2023-bash-lambda-runtime.zip $(DEPLOYDIR)/aws-cli-layer.zip $(DEPLOYDIR)/al2023-bash-lambda-runtime-full.zip $(DEPLOYDIR)/al2023-bash-runtime-info-lambda.zip
-
-# Remove built/generated/bookkeeping files.
 clean:
-	-rm -r dist/al2023-bash-lambda-runtime-full.zip dist/al2023-bash-lambda-runtime.zip
-	-rm -r .make/*
+	@- rm $(LAYER_DIR)/bootstrap $(LAYER_ZIP) $(TESTRESULT_DIR)/*
 
-# Also remove docker images, downloaded dependencies, etc.
-veryclean: clean
-	docker image rm -f bash-lambda-runtime:latest
-	docker image rm -f bash-lambda-runtime:build
-	rm -r dist/*
+veryclean:
+	@- rm -rf $(LAYER_DIR)/* $(TESTRESULT_DIR)/*
 
-# Apply terraform
-terraform: deploy
-	cd tf/env/visa-dev && terraform apply
+test: $(TESTRESULT_DIR)/test-log.tap $(TESTRESULT_DIR)/test-metrics.tap
 
-# Run a local instance of the bash lambda runtime.
-run: dist/aws-lambda-rie dist/al2023-bash-lambda-runtime-full.zip src-lambda/handler.sh $(DOCKERDIR)/runtime
-	@-echo "curl -XPOST -H'Content-Type: application/json' \"http://localhost:8080/2015-03-31/functions/function/invocations\" -d '{}'"
-	docker run -p 8080:8080 \
-		--platform linux/x86_64 \
-		-v "$(PWD)/dist/aws-lambda-rie:/var/runtime/bin/aws-lambda-rie" \
-		-v "$(PWD)/dist/al2023-bash-lambda-runtime-full.zip:/opt/bash-lambda-runtime.zip" \
-		-v "$(HANDLER_DIR):/var/task" \
-		-e "_HANDLER=handler.sh" \
-		-e "INTERACTIVE=$(INTERACTIVE)" \
-		--env-file dev.env \
-		$(DOCKERRUNFLAGS) \
-		bash-lambda-runtime:latest
+$(TESTRESULT_DIR)/%.tap: $(TEST_DIR)/%.sh src-sh/bootstrap
+	$^ | tee $@
 
-# Specific targets
-
-# Archive of Bash lambda runtime layer.
-dist/al2023-bash-lambda-runtime.zip: src/bootstrap src/monitor.sh dist/jq
-	@-rm -r .make/stage
-	mkdir -p .make/stage/bin
-	cp dist/jq .make/stage/bin/jq
-	cp src/bootstrap .make/stage/bootstrap
-	cp src/monitor.sh .make/stage/bin/monitor.sh
-	cd .make/stage && zip ../../$@ -r .
-	rm -r .make/stage
-
-# Archive of batteries included Bash lambda runtime layer.
-# Includes AWS CLI and busybox.
-dist/al2023-bash-lambda-runtime-full.zip: src/bootstrap src/monitor.sh dist/jq dist/aws-lambda-rie dist/busybox dist/aws-cli-layer.zip
-	@-rm -r .make/stage
-	mkdir -p .make/stage/bin
-	cp dist/jq .make/stage/bin/jq
-	cp dist/busybox .make/stage/bin/busybox
-	cp src/bootstrap .make/stage/bootstrap
-	cp src/monitor.sh .make/stage/bin/monitor.sh
-	cp dist/aws-cli-layer.zip $@
-	cd .make/stage && zip ../../$@ -r .
-	rm -r .make/stage
-
-# Archive of AWS CLI lambda layer, retrieved at build time (see build.sh).
-dist/aws-cli-layer.zip: dist/awscli-exe-linux-x86_64.zip $(DOCKERDIR)/build
-	docker run --platform linux/x86_64 \
-	  -v "$(PWD)/build.sh:/var/build.sh" \
-	  -v "$(PWD)/dist:/var/dist/" \
-		--entrypoint /var/build.sh \
-		$(DOCKERBUILDFLAGS) \
-		bash-lambda-runtime:build
-
-dist/al2023-bash-runtime-info-lambda.zip: src-lambda/handler.sh
-	cd src-lambda && zip ../$@ handler.sh
-
-# jq 1.7.1 binary, retrieved at build time.
-dist/jq:
-	curl -Lo$@ "https://github.com/jqlang/jq/releases/download/jq-1.7.1/jq-linux-amd64"
+$(LAYER_DIR)/bin/curl:
+	@echo "Downloading curl..."
+	mkdir -p $(LAYER_DIR)/bin
+	curl -L https://github.com/moparisthebest/static-curl/releases/download/v$(CURL_VERSION)/curl-amd64 -o $@
 	chmod +x $@
 
-# AWS lambda runtime interface emulator for testing locally
-dist/aws-lambda-rie:
-	curl -Lo$@ "https://github.com/aws/aws-lambda-runtime-interface-emulator/releases/latest/download/aws-lambda-rie"
+$(LAYER_DIR)/bin/jq:
+	@echo "Downloading jq..."
+	mkdir -p $(LAYER_DIR)/bin
+	curl -L https://github.com/jqlang/jq/releases/download/jq-$(JQ_VERSION)/jq-linux-amd64 -o $@
 	chmod +x $@
-
-# busybox
-dist/busybox:
-	curl -Lo$@ https://busybox.net/downloads/binaries/1.35.0-x86_64-linux-musl/busybox
-	chmod +x $@
-
-dist/awscli-exe-linux-x86_64.zip:
-	curl -Lo$@ https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip
-
-# source dependencies for tests (just for fun)
-$(TESTDIR)/test-metrics: src/monitor.sh
-$(TESTDIR)/test-log: src/monitor.sh
-
-# each test result is generated by executing the shell script with the same name
-$(TESTDIR)/test-%: test/test-%.sh | $(TESTDIR)
-	$< | tee $@
-
-# a file in dist/ is deployed to ICGS_ARTIFACTS_BUCKET and a sentinel is generated for the upoad
-$(DEPLOYDIR)/%: dist/% | $(DEPLOYDIR)
-	aws s3 cp $^ s3://$(ICGS_ARTIFACTS_BUCKET)
-	touch $@
-
-# docker image to locally execute the lambda runtime
-$(DOCKERDIR)/runtime: Dockerfile.runtime src/rie.sh | $(DOCKERDIR)
-	docker buildx build --platform linux/x86_64 -t bash-lambda-runtime:latest -f $< $(DOCKERBUILDFLAGS) .
-	touch $@
-
-# docker image to build aws cli
-$(DOCKERDIR)/build: Dockerfile.build | $(DOCKERDIR)
-	docker buildx build --platform linux/x86_64 -t bash-lambda-runtime:build -f Dockerfile.build $(DOCKERBUILDFLAGS) .
-	touch $@

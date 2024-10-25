@@ -1,8 +1,10 @@
 #! /bin/bash
 
 set -euo pipefail
-source ./test/lib/tap.sh
-source ./src/monitor.sh
+source ./test-sh/lib/tap.sh
+
+export LOGGING_FD=2
+source ./src-sh/bootstrap
 
 function test_createWithDefaultValues() {
   local metrics expected actual
@@ -19,7 +21,7 @@ function test_createWithDefaultValues() {
       }]
     }
   }')"
-  actual="$(M_flush "$metrics" 9>&1 | jq --compact-output 'delpaths([["_aws", "Timestamp"]])')"
+  actual="$(M_flush "$metrics" 2>&1 | jq --compact-output 'delpaths([["_aws", "Timestamp"]])')"
 
   tap_cmp "$actual" "$expected" "default values"
 }
@@ -43,9 +45,9 @@ function test_createFromEnvironmentVariables() {
       }]
     }
   }')"
-  actual="$(M_flush "$metrics" 9>&1 | jq --compact-output 'delpaths([["_aws", "Timestamp"]])')"
+  actual="$(M_flush "$metrics" 2>&1 | jq --compact-output 'delpaths([["_aws", "Timestamp"]])')"
 
-  tap_cmp "$actual" "$expected" "default values"
+  tap_cmp "$actual" "$expected" "Environment variables values"
 
 }
 
@@ -75,7 +77,7 @@ function test_addCustomMetricsAndDimensionsAndProperties() {
     "CustomDimension": "DimensionValue",
     "CustomProperty": "PropertyValue"
   }')"
-  actual="$(M_flush 9>&1 "$metrics" | jq --compact-output 'delpaths([["_aws", "Timestamp"]])')"
+  actual="$(M_flush 2>&1 "$metrics" | jq --compact-output 'delpaths([["_aws", "Timestamp"]])')"
 
   tap_cmp "$actual" "$expected" "emit custom metric data"
 }
