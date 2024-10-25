@@ -41,6 +41,20 @@ resource "aws_iam_role" "al2023_bash_runtime_info_execution_role" {
     ]
   }
 POLICY
+  inline_policy {
+    name   = "al2023-bash-runtime-info-invoke-policy"
+    policy = <<POLICY
+    {
+      "Version": "2012-10-17",
+      "Statement": [
+        {
+          "Effect": "Allow",
+          "Action": [ "logs:CreateLogGroup", "logs:CreateLogStream", "logs:PutLogEvents" ],
+          "Resource": [ "*" ]
+        }
+      ]
+    }
+POLICY
 }
 
 # Log group for sadmin Lambda webapp

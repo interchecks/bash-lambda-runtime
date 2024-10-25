@@ -1,0 +1,78 @@
+#!/bin/bash
+
+source monitor.sh
+
+set -euo pipefail
+(return 0 2>/dev/null) && sourced=1 || sourced=0
+RUNTIME_API="http://$AWS_LAMBDA_RUNTIME_API/2018-06-01/runtime"
+
+export LAMBDA_REQUEST_ID LAMBDA_DEADLINE_MS LAMBDA_INVOKED_FUNCTION_ARN _X_AMZN_TRACE_ID LAMBDA_CLIENT_CONTEXT LAMBDA_COGNITO_IDENTITY
+# TODO: update along with AWS cli version
+export PATH="/opt/lib/v2/2.22.26/dist:$PATH"
+
+function _log() {
+  LOG "$@" 9>&2
+}
+
+function _runtime() {
+  local invocation payload STDOUT STDERR
+  while true; do
+    invocation="$(curl --silent --include --header "Accept: application/json" "$RUNTIME_API/invocation/next")"
+    while IFS=':' read -r header; do
+      case "$header" in
+        "Lambda-Runtime-Aws-Request-Id: "*) LAMBDA_REQUEST_ID="${header#*: }" ;;
+        "Lambda-Runtime-Deadline-Ms: "*) LAMBDA_DEADLINE_MS="${header#*: }" ;;
+        "Lambda-Runtime-Invoked-Function-Arn: "*) LAMBDA_INVOKED_FUNCTION_ARN="${header#*: }" ;;
+        "Lambda-Runtime-Trace-Id: "*) _X_AMZN_TRACE_ID="${header#*: }" ;;
+        "Lambda-Runtime-Client-Context: "*) LAMBDA_CLIENT_CONTEXT="${header#*: }" ;;
+        "Lambda-Runtime-Cognito-Identity: "*) LAMBDA_COGNITO_IDENTITY="${header#*: }" ;;
+        *) ;;
+      esac
+    done <<<"$(<<<"$invocation" sed -e '1 d; /^\r$/ q' | tr -d '\r')"
+    if [ ! -r "$LAMBDA_TASK_ROOT/$_HANDLER" ]; then
+      curl --silent --show-error --fail \
+           --request POST \
+           --header "Content-Type: application/json" \
+           --header "Lambda-Runtime-Function-Error-Type: Runtime.NoSuchHandler" \
+           --data "$_HANDLER does not exist." \
+           "$RUNTIME_API/init/error" > /dev/null
+    fi
+    payload="$(<<<"$invocation" sed -ne'/^\r$/,$ p' | tail -n 1)"
+    STDOUT="$(mktemp)"
+    STDERR="$(mktemp)"
+    # shellcheck source=src-lambda/handler.sh
+    if cd "$LAMBDA_TASK_ROOT" && <<<"$payload" bash "$LAMBDA_TASK_ROOT/$_HANDLER" 9>&2 2>"$STDERR" >"$STDOUT"; then
+      _log "INFO" "Handler function succeeded."
+      curl --silent --fail \
+         --request POST \
+         --header "Content-Type: application/json" \
+         --data @"$STDOUT" \
+         "$RUNTIME_API/invocation/$LAMBDA_REQUEST_ID/response" > /dev/null
+    else
+      _log "WARN" "Handler function failed."
+      local errOutput errData
+      if [ -s "$STDERR" ]; then
+        errOutput="$STDERR"
+      else
+        errOutput="$STDOUT";
+      fi
+      errData="$(jq --null-input --compact-output --rawfile message "$errOutput" '
+      {
+        errorMessage: $message,
+        errorType: "Handler.ExitError"
+      }')"
+      curl --silent --fail \
+           --request POST \
+           --header "Content-Type: application/json" \
+           --header "Lambda-Runtime-Function-Error-Type: Handler.UnhandledError" \
+           --data "$errData" \
+           "$RUNTIME_API/invocation/$LAMBDA_REQUEST_ID/error" > /dev/null
+    fi
+  done
+}
+
+if [ "$sourced" -eq 0 ]; then
+  _runtime
+else
+  true
+fi
