@@ -1,1 +1,5 @@
-dist
+dist/*
+!dist/.gitkeep
+.terraform
+.terraform.lock.hcl
+.make
