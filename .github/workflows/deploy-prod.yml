@@ -14,7 +14,7 @@ on:
 env:
   TF_CLOUD_ORGANIZATION: "Interchecks"
   TF_API_TOKEN: "${{ secrets.TFE_TOKEN }}"
-  TF_WORKSPACE: "icgs-prod-settlement-admin"
+  TF_WORKSPACE: "icgs-prod-al2023-bash-lambda-runtime"
   ICGS_ARTIFACTS_BUCKET: "ic-artifacts-prod"
   CONFIG_DIRECTORY: "./"
 
