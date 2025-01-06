@@ -1,1 +1,25 @@
-!tf/
+# Ignore source and distribution directories
+src/
+dist/
+src-lambda/
+# Ignore common Java build files and directories
+*.class
+*.jar
+*.war
+*.ear
+*.log
+target/
+build/
+out/
+
+# Ignore IDE/project-specific files
+*.iml
+.idea/
+*.project
+*.classpath
+*.settings/
+.vscode/
+
+# Ignore OS-specific files
+.DS_Store
+Thumbs.db
