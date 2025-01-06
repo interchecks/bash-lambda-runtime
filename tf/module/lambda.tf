@@ -7,9 +7,7 @@ resource "aws_lambda_function" "al2023_bash_runtime_info" {
   runtime          = "provided.al2023"
   handler          = "handler.sh"
   layers           = [
-                      "${aws_lambda_layer_version.al2023_bash_runtime.arn}",
-                      "${aws_lambda_layer_version.aws_cli_layer.arn}",
-                      "${aws_lambda_layer_version.jq_cli_layer.arn}"
+                      "${aws_lambda_layer_version.al2023_bash_runtime_full.arn}"
                      ]
   timeout          = 600
   memory_size      = 512
@@ -55,11 +53,10 @@ POLICY
       ]
     }
 POLICY
+  }
 }
 
-# Log group for sadmin Lambda webapp
 resource "aws_cloudwatch_log_group" "al2023_bash_runtime_info" {
   name              = "/lambda/al2023-bash-runtime-info"
   retention_in_days = "1"
 }
-

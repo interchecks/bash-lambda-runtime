@@ -1,0 +1,59 @@
+# Build & Deploy to Lambda on Dev (for pushes)
+#
+# - install npm dependencies
+# - build lambda zip archive
+# - deploy archive to S3, overwriting previous versions
+# - terraform apply
+
+name: Build & Deploy DEV Lambda
+
+on:
+  push:
+    branches: [ "develop" ]
+
+env:
+  TF_CLOUD_ORGANIZATION: "Interchecks"
+  TF_API_TOKEN: "${{ secrets.TFE_TOKEN }}"
+  TF_WORKSPACE: "icgs-dev-al2023-bash-lambda-runtime"
+  ICGS_ARTIFACTS_BUCKET: "icgs-artifacts-dev"
+  CONFIG_DIRECTORY: "./"
+
+jobs:
+  build-and-deploy:
+
+    permissions:
+      id-token: write
+      contents: write
+
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@v4
+      name: Checkout
+    - uses: aws-actions/configure-aws-credentials@v1
+      name: Configure AWS credentials for DEV environment
+      with:
+        role-to-assume: arn:aws:iam::${{ secrets.ICGS_DEV_AWS_ACCOUNT_ID }}:role/GithubActionsRole
+        aws-region: us-east-1
+    - run: make deploy
+    - name: Upload Configuration
+      uses: hashicorp/tfc-workflows-github/actions/upload-configuration@v1.3.1
+      id: apply-upload
+      with:
+        workspace: ${{ env.TF_WORKSPACE }}
+        directory: ${{ env.CONFIG_DIRECTORY }}
+    - name: Create Apply Run
+      uses: hashicorp/tfc-workflows-github/actions/create-run@v1.3.1
+      id: apply-run
+      with:
+        workspace: ${{ env.TF_WORKSPACE }}
+        configuration_version: ${{ steps.apply-upload.outputs.configuration_version_id }}
+    - name: Apply
+      uses: hashicorp/tfc-workflows-github/actions/apply-run@v1.3.1
+      if: fromJSON(steps.apply-run.outputs.payload).data.attributes.actions.IsConfirmable
+      id: apply
+      with:
+        workspace: ${{ env.TF_WORKSPACE }}
+        run: ${{ steps.apply-run.outputs.run_id }}
+        comment: "Apply Run from GitHub Actions CI ${{ github.sha }}"
+        directory: ${{ env.CONFIG_DIRECTORY }}
