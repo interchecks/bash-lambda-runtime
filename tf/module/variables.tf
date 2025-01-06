@@ -4,6 +4,12 @@ variable "al2023_bash_runtime_filename" {
   default     = "al2023-bash-lambda-runtime.zip"
 }
 
+variable "al2023_bash_runtime_full_filename" {
+  type        = string
+  description = "Bash runtime zip file name in s3 bucket"
+  default     = "al2023-bash-lambda-runtime-full.zip"
+}
+
 variable "aws_cli_layer_filename" {
   type        = string
   description = "AWS CLI Lambda layer zip file name in s3 bucket"

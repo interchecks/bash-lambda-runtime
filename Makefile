@@ -85,13 +85,13 @@ dist/al2023-bash-lambda-runtime-full.zip: src/bootstrap src/monitor.sh dist/jq d
 	rm -r .make/stage
 
 # Archive of AWS CLI lambda layer, retrieved at build time (see build.sh).
-dist/aws-cli-layer.zip: dist/awscli-exe-linux-x86_64.zip
-	docker run -it --platform linux/x86_64 \
+dist/aws-cli-layer.zip: dist/awscli-exe-linux-x86_64.zip $(DOCKERDIR)/build
+	docker run --platform linux/x86_64 \
 	  -v "$(PWD)/build.sh:/var/build.sh" \
 	  -v "$(PWD)/dist:/var/dist/" \
 		--entrypoint /var/build.sh \
 		$(DOCKERBUILDFLAGS) \
-		bash-lambda-runtime:awscli
+		bash-lambda-runtime:build
 
 dist/al2023-bash-runtime-info-lambda.zip: src-lambda/handler.sh
 	cd src-lambda && zip ../$@ handler.sh
