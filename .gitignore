@@ -47,5 +47,8 @@ target
 .DS_Store
 *.orig
 
+# SAM build artifacts
+.aws-sam/
+
 # Terraform environments (internal deployment)
 tf/
