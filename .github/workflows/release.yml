@@ -38,19 +38,16 @@ jobs:
       - name: Build and test
         run: mvn test
 
-      - name: Write release notes
-        id: changelog
-        run: |
-          echo "Release ${{ env.TAG }}" > release_notes.md
-          echo "" >> release_notes.md
-          echo "See [CHANGELOG.md](CHANGELOG.md) for details." >> release_notes.md
-
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v1
+        uses: softprops/actions-gh-release@v2
         with:
-          name: ${{ env.TAG }}
-          body_path: release_notes.md
-          files: build/bash-lambda-layer-${{ env.VERSION }}.zip
+          release_name: bash-lambda-runtime-${{ env.VERSION }}
+          tag_name: ${{ env.TAG }}
+          body: |
+            Release ${{ env.VERSION }}
+            See [CHANGELOG.md](CHANGELOG.md) for details.
+          files: |
+            build/bash-lambda-runtime-${{ env.VERSION }}.zip
           draft: false
           prerelease: false
         env:
