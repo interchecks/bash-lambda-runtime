@@ -61,7 +61,7 @@ sam local invoke RuntimeDiags -e events/envVars.json
 **Output:**
 ```json
 {
-  "runtimeVersion": "1.0.0",
+  "runtimeVersion": "X.Y.Z",
   "requestId": "abc-123-def",
   "function": {
     "name": "runtime-diags",

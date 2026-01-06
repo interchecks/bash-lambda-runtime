@@ -1,6 +1,7 @@
 .PHONY: all test clean veryclean
 
 BASH_LAMBDA_RUNTIME_VERSION := 1.0.0
+
 CURL_VERSION := 8.5.0
 JQ_VERSION := 1.7.1
 
