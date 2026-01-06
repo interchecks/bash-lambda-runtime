@@ -29,9 +29,11 @@ $(TESTRESULT_DIR)/%.tap: $(TEST_DIR)/%.sh src-sh/bootstrap
 	$< | tee $@
 
 $(LAYER_DIR)/README.md: README.md
+	mkdir -p $(LAYER_DIR)
 	cp $< $@
 
 $(LAYER_DIR)/%: src-sh/%
+	mkdir -p $(LAYER_DIR)
 	cp $< $@
 
 $(LAYER_ZIP): $(addprefix $(LAYER_DIR)/,$(LAYER_CONTENTS))
