@@ -23,12 +23,12 @@ cd bash-lambda-runtime
 # Build the layer archive
 make
 # runtime layer archive location:
-ls build/bash-lambda-runtime-1.0.0.zip
+ls build/bash-lambda-runtime-X.Y.Z.zip
 ```
 
 ### Download Release (Option 2)
 
-Download the 1.0.0 release from https://github.com/interchecks/bash-lambda-runtime/releases
+Download the latest release from https://github.com/interchecks/bash-lambda-runtime/releases
 
 ### Publish Bash Runtime Layer
 

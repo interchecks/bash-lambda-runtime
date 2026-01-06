@@ -1,6 +1,7 @@
 .PHONY: all test clean veryclean
 
-BASH_LAMBDA_RUNTIME_VERSION := 1.0.0
+BASH_LAMBDA_RUNTIME_VERSION := 0.9.0
+
 CURL_VERSION := 8.5.0
 JQ_VERSION := 1.7.1
 
@@ -10,18 +11,35 @@ LAYER_ZIP := $(BUILD_DIR)/bash-lambda-runtime-$(BASH_LAMBDA_RUNTIME_VERSION).zip
 TESTRESULT_DIR := build/test-results
 TEST_DIR := test-sh
 
+ALL_TESTS := test-log test-metrics
+LAYER_CONTENTS := README.md bootstrap bin/curl bin/jq
+
 all: test $(LAYER_ZIP)
 
 clean:
 	@- rm $(LAYER_DIR)/bootstrap $(LAYER_ZIP) $(TESTRESULT_DIR)/*
 
-veryclean:
-	@- rm -rf $(LAYER_DIR)/* $(TESTRESULT_DIR)/*
+veryclean: clean
+	@- rm -rf ./$(LAYER_DIR)/*
 
-test: $(TESTRESULT_DIR)/test-log.tap $(TESTRESULT_DIR)/test-metrics.tap
+test: $(addprefix $(TESTRESULT_DIR)/,$(addsuffix .tap,$(ALL_TESTS)))
 
 $(TESTRESULT_DIR)/%.tap: $(TEST_DIR)/%.sh src-sh/bootstrap
-	$^ | tee $@
+	mkdir -p $(TESTRESULT_DIR)
+	$< | tee $@
+
+$(LAYER_DIR)/README.md: README.md
+	mkdir -p $(LAYER_DIR)
+	cp $< $@
+
+$(LAYER_DIR)/%: src-sh/%
+	mkdir -p $(LAYER_DIR)
+	cp $< $@
+
+$(LAYER_ZIP): $(addprefix $(LAYER_DIR)/,$(LAYER_CONTENTS))
+	mkdir -p $(LAYER_DIR)
+	cp src-sh/bootstrap $(LAYER_DIR)/bootstrap
+	cd $(LAYER_DIR) && zip -r ../../$@ .
 
 $(LAYER_DIR)/bin/curl:
 	@echo "Downloading curl..."
