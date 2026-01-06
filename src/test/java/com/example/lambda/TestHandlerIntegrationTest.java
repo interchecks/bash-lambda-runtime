@@ -1,7 +1,6 @@
 package com.example.lambda;
 
 import com.alibaba.fastjson2.JSON;
-import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -18,6 +17,8 @@ import java.net.http.HttpResponse;
 import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.Map;
+
+import static org.assertj.core.api.Assertions.*;
 
 @SuppressWarnings("unchecked")
 public class TestHandlerIntegrationTest {
@@ -79,13 +80,13 @@ public class TestHandlerIntegrationTest {
     String responseBody = response.body();
 
     Map<String, Object> responseMap = JSON.parseObject(responseBody, Map.class);
-    Assertions.assertThat(responseMap)
+    assertThat(responseMap)
       .containsEntry("statusCode", 200)
       .containsEntry("body", "Success")
       .containsKey("event");
 
     Map<String, Object> event = (Map<String, Object>) responseMap.get("event");
-    Assertions.assertThat(event).containsExactlyInAnyOrderEntriesOf(payload);
+    assertThat(event).containsExactlyInAnyOrderEntriesOf(payload);
   }
 
   @Test
@@ -97,13 +98,13 @@ public class TestHandlerIntegrationTest {
     String responseBody = response.body();
 
     Map<String, Object> responseMap = JSON.parseObject(responseBody, Map.class);
-    Assertions.assertThat(responseMap)
+    assertThat(responseMap)
       .containsEntry("exitCode", 1)
       .containsEntry("errorType", "Handler.ExitError")
       .containsKey("errorMessage");
 
     String errorMessage = (String) responseMap.get("errorMessage");
-    Assertions.assertThat(errorMessage).isEqualTo("Error: Something went wrong in the handler\n");
+    assertThat(errorMessage).isEqualTo("Error: Something went wrong in the handler\n");
   }
 
   @Test
@@ -116,7 +117,7 @@ public class TestHandlerIntegrationTest {
     String responseBody = response.body();
 
     Map<String, Object> responseMap = JSON.parseObject(responseBody, Map.class);
-    Assertions.assertThat(responseMap)
+    assertThat(responseMap)
       .containsEntry("statusCode", 200)
       .containsKey("message");
   }
@@ -133,17 +134,17 @@ public class TestHandlerIntegrationTest {
 
     String logs = logConsumer.toUtf8String();
 
-    Assertions.assertThat(logs).contains("\"level\":\"DEBUG\"");
-    Assertions.assertThat(logs).contains("\"level\":\"INFO\"");
-    Assertions.assertThat(logs).contains("\"level\":\"WARN\"");
-    Assertions.assertThat(logs).contains("\"requestId\":");
-    Assertions.assertThat(logs).contains("\"timestamp\":");
+    assertThat(logs).contains("\"level\":\"DEBUG\"");
+    assertThat(logs).contains("\"level\":\"INFO\"");
+    assertThat(logs).contains("\"level\":\"WARN\"");
+    assertThat(logs).contains("\"requestId\":");
+    assertThat(logs).contains("\"timestamp\":");
 
-    Assertions.assertThat(logs).contains("\"_aws\":{");
-    Assertions.assertThat(logs).contains("\"CloudWatchMetrics\":");
-    Assertions.assertThat(logs).contains("\"LogCount\":4");
-    Assertions.assertThat(logs).contains("\"HandlerType\":\"demo\"");
-    Assertions.assertThat(logs).contains("\"Namespace\":\"aws-embedded-metrics\"");
+    assertThat(logs).contains("\"_aws\":{");
+    assertThat(logs).contains("\"CloudWatchMetrics\":");
+    assertThat(logs).contains("\"LogCount\":4");
+    assertThat(logs).contains("\"HandlerType\":\"demo\"");
+    assertThat(logs).contains("\"Namespace\":\"aws-embedded-metrics\"");
   }
 
   @Test
@@ -159,12 +160,12 @@ public class TestHandlerIntegrationTest {
 
     String logs = logConsumer.toUtf8String();
 
-    Assertions.assertThat(logs).contains("\"ServiceName\":\"TestHandler\"");
-    Assertions.assertThat(logs).contains("\"Namespace\":\"TestNamespace\"");
-    Assertions.assertThat(logs).contains("\"Invocations\":1");
+    assertThat(logs).contains("\"ServiceName\":\"TestHandler\"");
+    assertThat(logs).contains("\"Namespace\":\"TestNamespace\"");
+    assertThat(logs).contains("\"Invocations\":1");
 
-    Assertions.assertThat(logs).contains("Processing request");
-    Assertions.assertThat(logs).contains("\"level\":\"INFO\"");
+    assertThat(logs).contains("Processing request");
+    assertThat(logs).contains("\"level\":\"INFO\"");
   }
 
   @Test
@@ -179,11 +180,11 @@ public class TestHandlerIntegrationTest {
     String responseBody = response.body();
 
     Map<String, Object> responseMap = JSON.parseObject(responseBody, Map.class);
-    Assertions.assertThat(responseMap).containsKeys("statusCode", "event");
-    Assertions.assertThat(responseMap.get("statusCode")).isEqualTo(200);
+    assertThat(responseMap).containsKeys("statusCode", "event");
+    assertThat(responseMap.get("statusCode")).isEqualTo(200);
 
     Map<String, Object> event = (Map<String, Object>) responseMap.get("event");
-    Assertions.assertThat(event).containsAllEntriesOf(payload);
+    assertThat(event).containsAllEntriesOf(payload);
   }
 
   @Test
@@ -196,7 +197,7 @@ public class TestHandlerIntegrationTest {
 
     HttpResponse<String> response1 = postJson(payloadJson1);
     Map<String, Object> responseMap1 = JSON.parseObject(response1.body(), Map.class);
-    Assertions.assertThat(responseMap1.get("statusCode")).isEqualTo(200);
+    assertThat(responseMap1.get("statusCode")).isEqualTo(200);
 
     // Second invocation - default scenario
     Map<String, Object> payload2 = new HashMap<>();
@@ -205,7 +206,7 @@ public class TestHandlerIntegrationTest {
 
     HttpResponse<String> response2 = postJson(payloadJson2);
     Map<String, Object> responseMap2 = JSON.parseObject(response2.body(), Map.class);
-    Assertions.assertThat(responseMap2.get("statusCode")).isEqualTo(200);
+    assertThat(responseMap2.get("statusCode")).isEqualTo(200);
 
     // Third invocation - error
     Map<String, Object> payload3 = new HashMap<>();
@@ -214,7 +215,7 @@ public class TestHandlerIntegrationTest {
 
     HttpResponse<String> response3 = postJson(payloadJson3);
     Map<String, Object> responseMap3 = JSON.parseObject(response3.body(), Map.class);
-    Assertions.assertThat(responseMap3.get("errorType")).isEqualTo("Handler.ExitError");
+    assertThat(responseMap3.get("errorType")).isEqualTo("Handler.ExitError");
 
     // Fourth invocation - runtime should recover after error
     Map<String, Object> payload4 = new HashMap<>();
@@ -223,6 +224,6 @@ public class TestHandlerIntegrationTest {
 
     HttpResponse<String> response4 = postJson(payloadJson4);
     Map<String, Object> responseMap4 = JSON.parseObject(response4.body(), Map.class);
-    Assertions.assertThat(responseMap4.get("statusCode")).isEqualTo(200);
+    assertThat(responseMap4.get("statusCode")).isEqualTo(200);
   }
 }
