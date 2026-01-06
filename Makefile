@@ -11,19 +11,32 @@ TESTRESULT_DIR := build/test-results
 TEST_DIR := test-sh
 
 ALL_TESTS := test-log test-metrics
+LAYER_CONTENTS := README.md bootstrap bin/curl bin/jq
 
 all: test $(LAYER_ZIP)
 
 clean:
 	@- rm $(LAYER_DIR)/bootstrap $(LAYER_ZIP) $(TESTRESULT_DIR)/*
 
-veryclean:
-	@- rm -rf $(LAYER_DIR)/* $(TESTRESULT_DIR)/*
+veryclean: clean
+	@- rm -rf ./$(LAYER_DIR)/*
 
 test: $(addprefix $(TESTRESULT_DIR)/,$(addsuffix .tap,$(ALL_TESTS)))
 
 $(TESTRESULT_DIR)/%.tap: $(TEST_DIR)/%.sh src-sh/bootstrap
-	$^ | tee $@
+	mkdir -p $(TESTRESULT_DIR)
+	$< | tee $@
+
+$(LAYER_DIR)/README.md: README.md
+	cp $< $@
+
+$(LAYER_DIR)/%: src-sh/%
+	cp $< $@
+
+$(LAYER_ZIP): $(addprefix $(LAYER_DIR)/,$(LAYER_CONTENTS))
+	mkdir -p $(LAYER_DIR)
+	cp src-sh/bootstrap $(LAYER_DIR)/bootstrap
+	cd $(LAYER_DIR) && zip -r ../../$@ .
 
 $(LAYER_DIR)/bin/curl:
 	@echo "Downloading curl..."
