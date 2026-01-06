@@ -10,6 +10,8 @@ LAYER_ZIP := $(BUILD_DIR)/bash-lambda-runtime-$(BASH_LAMBDA_RUNTIME_VERSION).zip
 TESTRESULT_DIR := build/test-results
 TEST_DIR := test-sh
 
+ALL_TESTS := test-log test-metrics
+
 all: test $(LAYER_ZIP)
 
 clean:
@@ -18,7 +20,7 @@ clean:
 veryclean:
 	@- rm -rf $(LAYER_DIR)/* $(TESTRESULT_DIR)/*
 
-test: $(TESTRESULT_DIR)/test-log.tap $(TESTRESULT_DIR)/test-metrics.tap
+test: $(addprefix $(TESTRESULT_DIR)/,$(addsuffix .tap,$(ALL_TESTS)))
 
 $(TESTRESULT_DIR)/%.tap: $(TEST_DIR)/%.sh src-sh/bootstrap
 	$^ | tee $@
