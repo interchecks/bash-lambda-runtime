@@ -1,0 +1,33 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Example Bash Lambda Runtime
+
+Globals:
+  Function:
+    Timeout: 30
+    MemorySize: 128
+
+Resources:
+  BashRuntimeLayer:
+    Type: AWS::Serverless::LayerVersion
+    Properties:
+      LayerName: bash-runtime
+      Description: Bash Lambda runtime
+      ContentUri: ./vendor/bash-lambda-runtime/
+      CompatibleRuntimes:
+        - provided.al2023
+
+  RuntimeDiags:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: runtime-diags
+      Handler: handler.sh
+      Runtime: provided.al2023
+      CodeUri: ./src/
+      Layers:
+        - !Ref BashRuntimeLayer
+
+Outputs:
+  MyFunctionArn:
+    Description: Lambda ARN
+    Value: !GetAtt RuntimeDiags.Arn

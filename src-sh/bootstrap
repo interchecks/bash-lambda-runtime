@@ -1,0 +1,359 @@
+#!/bin/bash
+set -euo pipefail
+
+# Bash Lambda Runtime for AWS Lambda
+#
+# A custom runtime that allows Lambda functions to be written as bash scripts,
+# executables, or pipelines. Includes structured logging and CloudWatch Embedded
+# Metrics Format (EMF) support.
+#
+# Copyright (c) 2026 Interchecks Technologies, Inc.
+# Author: Kirill Ternovsky
+# SPDX-License-Identifier: MIT
+
+###############################################################################
+#                                  EXPORTS                                    #
+#                                                                             #
+# See FUNCTION EXPORTS for functions (bash limitation)                        #
+###############################################################################
+
+export BASH_LAMBDA_RUNTIME_VERSION="1.0.0"
+export PATH
+# Structured log & embedded metric format target file descriptor
+# To enable runtime-specific logging, set `ENABLE_RUNTIME_LOGGING=true`
+# Set `$LOGGING_FD` to stderr to send to CloudWatch.
+if [ "${LOGGING_FD:-NONE}" = 'NONE' ]; then
+  exec {LOGGING_FD}>&2
+  export LOGGING_FD
+fi
+# Expected lambda environment variables
+# https://docs.aws.amazon.com/lambda/latest/dg/configuration-envvars.html#configuration-envvars-runtime
+export LAMBDA_REQUEST_ID LAMBDA_DEADLINE_MS LAMBDA_INVOKED_FUNCTION_ARN LAMBDA_CLIENT_CONTEXT LAMBDA_COGNITO_IDENTITY
+
+###############################################################################
+#                              STRUCTURED LOGGING                             #
+###############################################################################
+
+# LOG - Structured logging
+#
+# Outputs JSON logs to `$LOGGING_FD` in standard CloudWatch format:
+#
+# ```json
+# {
+#   "timestamp": "YYYY-MM-DDTHH:MM:SS.NNNZ",
+#   "level": "$LOG_LEVEL",
+#   "requestId": "$LAMBDA_REQUEST_ID",
+#   "message": "$MESSAGE_ARG"
+# }
+#
+# ```
+#
+# Arguments:
+#   $1: Log level (TRACE, DEBUG, INFO, WARN, ERROR)
+#   $2: Log message string or a JSON object that will be placed in the `message` element. Can be provided via stdin.
+function LOG() {
+  local messageArg messageContents
+
+  if [ $# -eq 1 ]; then
+    messageContents="$(cat)"
+  elif [ $# -eq 2 ]; then
+    messageContents="$2"
+  else
+    LOG "ERROR" "Log called with invalid arguments: $*"
+    return
+  fi
+
+  if [ "${messageContents:0:1}" = '{' ] && <<<"$messageContents" jq -reM > /dev/null 2>&1; then
+    messageArg=("--argjson" "message" "$messageContents")
+  else
+    messageArg=("--arg" "message" "$messageContents")
+  fi
+
+  jq --compact-output --null-input \
+     --arg level "$1" \
+     --arg timestamp "$(date -u +"%Y-%m-%dT%H:%M:%S.%3NZ")" \
+     --arg requestId "${LAMBDA_REQUEST_ID:-N/A}" \
+     "${messageArg[@]}" \
+     '{
+        timestamp: $timestamp,
+        level: $level,
+        requestId: $requestId,
+        message: $message
+      }' >&"$LOGGING_FD"
+}
+
+###############################################################################
+#                              EMBEDDED METRICS                               #
+###############################################################################
+
+# M_new - create a new metrics object
+#
+# Creates a new metrics object. This function does not write out metrics, use `M_flush` once all properties and dimensions
+# have been accumulated.
+# https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch_Embedded_Metric_Format_Specification.html#CloudWatch_Embedded_Metric_Format_Specification_structure_metricdefinition
+#
+# Arguments:
+#   $1: Service name (defaults to `$AWS_EMF_SERVICE_NAME` or `Unknown`)
+#   $2: Namespace (defaults to `$AWS_EMF_NAMESPACE` or `aws-embedded-metrics`)
+#   $3: Service type (defaults to `$AWS_EMF_SERVICE_TYPE` or `Unknown`)
+#   $4: Log group name (defaults to `$AWS_EMF_LOG_GROUP_NAME` or `$1-metrics`)
+#
+# Returns:
+#   [STDOUT] Metric object JSON
+#
+# Usage:
+#   myMetrics="$(M_new "$serviceName" "$serviceNamespace" "$serviceType" "$logGroup")"
+function M_new() {
+  local serviceName="${1:-${AWS_EMF_SERVICE_NAME:-Unknown}}"
+  local namespace="${2:-${AWS_EMF_NAMESPACE:-aws-embedded-metrics}}"
+  local serviceType="${3:-${AWS_EMF_SERVICE_TYPE:-Unknown}}"
+  local logGroupName="${4:-${AWS_EMF_LOG_GROUP_NAME:-$serviceName-metrics}}"
+  jq --compact-output --null-input \
+     --arg serviceName "$serviceName" \
+     --arg namespace "$namespace" \
+     --arg serviceType "$serviceType" \
+     --arg logGroupName "$logGroupName" \
+  '{
+     "LogGroup": $logGroupName,
+     "ServiceName": $serviceName,
+     "ServiceType": $serviceType,
+     "_aws": {
+       "Timestamp": (now | floor * 1000),
+       "CloudWatchMetrics": [{
+         "Dimensions": [],
+         "Metrics": [],
+         "Namespace": $namespace
+       }]
+     }
+   }'
+}
+
+# M_addMetric - record metric value.
+#
+# Adds a metric value to a metrics object created with `M_new`. Any existing value for that metric will be overwritten.
+# For more information about storage resolution, see https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/publishingMetrics.html#high-resolution-metrics
+#
+# Arguments:
+#   $1: metrics object to add to
+#   $2: metric name
+#   $3: metric value
+#   $4: metric unit (defaults to `NONE`)
+#   $5: storage resolution (defaults to `IGNORE`)
+#
+# Returns:
+#   [STDOUT] Updated metrics object JSON
+#
+# Usage:
+#   metrics="$(M_addMetric "$metrics" "$metricName" "$metricValue" "$unit" "$storageResolution")"
+function M_addMetric() {
+  <<<"$1" jq --compact-output \
+     --arg metricName "$2" \
+     --argjson metricValue "$3" \
+     --arg unit "${4:-NONE}" \
+     --arg storageResolution "${5:-IGNORE}" \
+     ' .[$metricName] |= $metricValue |
+        ._aws.CloudWatchMetrics[0].Metrics += ([{
+          "Name": $metricName,
+          "Unit": $unit,
+        } + if $storageResolution == "IGNORE" then {} else { "StorageResolution": $storageResolution } end ])
+      '
+}
+
+# M_addDimension - record dimension value.
+#
+# Adds a dimension value to a metrics object.
+#
+# Arguments:
+#   $1: metrics object to add to
+#   $2: dimension name
+#   $3: dimension value
+#
+# Returns:
+#   [STDOUT] Updated metrics object JSON
+function M_addDimension() {
+  <<<"$1" jq --compact-output \
+     --arg dimensionName "$2" \
+     --arg dimensionValue "$3" \
+     '.[$dimensionName] = $dimensionValue | ._aws.CloudWatchMetrics[0].Dimensions[0] += [ $dimensionName ]'
+}
+
+# M_addProperty - set a property value.
+#
+# Sets a property value on a metrics object. Properties do not get sent to CloudWatch metrics, but can be searched by
+# CloudWatch Logs Insights. Good for high-cardinality values. Existing property values are overwritten.
+#
+# Arguments:
+#   $1: metrics object to add to
+#   $2: property name
+#   $3: property value
+#
+# Returns:
+#   [STDOUT] Updated metrics object JSON
+function M_addProperty() {
+  <<<"$1" jq --compact-output \
+     --arg propName "$2" \
+     --arg propValue "$3" \
+     '.[$propName] = $propValue'
+}
+
+# M_flush - write metrics object.
+#
+# Write the accumulated metrics object to `$LOGGING_FD`.
+#
+# Arguments:
+#   $1: metrics object to flush.
+# 
+function M_flush() {
+  <<<"$1" jq --compact-output >&"$LOGGING_FD"
+}
+###############################################################################
+#                           RUNTIME IMPLEMENTATION                            #
+###############################################################################
+
+# Include runtime binaries (`curl`, `jq`) in PATH
+PATH="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/bin:$PATH"
+RUNTIME_API="http://${AWS_LAMBDA_RUNTIME_API:-localhost}/2018-06-01/runtime"
+
+if [ "${ENABLE_RUNTIME_LOGGING:-false}" = 'true' ]; then
+  function _log() {
+    LOG "$@"
+  }
+else
+  function _log() {
+    true
+  }
+fi
+
+function _send_response() {
+  local request_id="$1"
+  local data="$2"
+
+  curl --silent --show-error --fail \
+       --request POST \
+       --header "Content-Type: application/json" \
+       --data "$data" \
+       "$RUNTIME_API/invocation/$request_id/response" >/dev/null
+}
+
+function _send_error() {
+  local request_id="$1"
+  local error_data="$2"
+  local error_type="${3:-Handler.UnhandledError}"
+
+  curl --silent --show-error --fail \
+       --request POST \
+       --header "Content-Type: application/json" \
+       --header "Lambda-Runtime-Function-Error-Type: $error_type" \
+       --data "$error_data" \
+       "$RUNTIME_API/invocation/$request_id/error" >/dev/null
+}
+
+function _parse_headers() {
+  while IFS=':' read -r name value; do
+    read -r name <<<"$name"
+    read -r value <<<"$value"
+
+    case "$name" in
+      Lambda-Runtime-Aws-Request-Id) LAMBDA_REQUEST_ID="$value" ;;
+      Lambda-Runtime-Deadline-Ms) LAMBDA_DEADLINE_MS="$value" ;;
+      Lambda-Runtime-Invoked-Function-Arn) LAMBDA_INVOKED_FUNCTION_ARN="$value" ;;
+      Lambda-Runtime-Client-Context) LAMBDA_CLIENT_CONTEXT="$value" ;;
+      Lambda-Runtime-Cognito-Identity) LAMBDA_COGNITO_IDENTITY="$value" ;;
+    esac
+  # 1d - delete first line since it's just HTTP/1.1 200 OK
+  # /^\r$/q - stop processing when encountering a line that's just \r\n (CRLF) because that separates HTTP headers
+  # from body
+  # s/\r//g - strip all \r from headers and normalize all line endings to just \n
+  done <<<"$(<<<"$1" sed -e '1d; /^\r$/q; s/\r//g')"
+}
+
+function _send_init_error() {
+  local error_msg="$1"
+  local error_type="${2:-Runtime.Unknown}"
+
+  local error_data
+  error_data="$(jq -n --arg msg "$error_msg" --arg type "$error_type" \
+    '{errorMessage: $msg, errorType: $type}')"
+
+  curl --silent --show-error --fail \
+       --request POST \
+       --header "Content-Type: application/json" \
+       --header "Lambda-Runtime-Function-Error-Type: $error_type" \
+       --data "$error_data" \
+       "$RUNTIME_API/init/error" >/dev/null
+}
+
+
+function _runtime() {
+  local invocation payload STDOUT STDERR HANDLER_EXIT_CODE errData
+  if [ ! -r "$LAMBDA_TASK_ROOT/$_HANDLER" ]; then
+    _send_init_error "Handler $_HANDLER not found." "Runtime.NoSuchHandler"
+    exit 1
+  fi
+  cd "$LAMBDA_TASK_ROOT"
+  while true; do
+    _log "DEBUG" "Waiting for next invocation..."
+
+    invocation="$(curl --silent --include --header "Accept: application/json" "$RUNTIME_API/invocation/next")"
+    _parse_headers "$invocation"
+
+    _log "INFO" "Received invocation $LAMBDA_REQUEST_ID"
+
+    # 1,/^\r$/d - delete (d) all lines from the first (1) until the first encountered blank line (^\r$)
+    payload="$(<<<"$invocation" sed -e'1,/^\r$/d')"
+    STDOUT="$(mktemp)"
+    STDERR="$(mktemp)"
+    trap 'rm -f "$STDOUT" "$STDERR"' RETURN INT TERM
+
+    set +e
+    if [ -x "$LAMBDA_TASK_ROOT/$_HANDLER" ]; then
+      # Handler is executable - run it directly (supports binaries, scripts with shebang, etc.)
+      _log "TRACE" "Executing binary handler $LAMBDA_TASK_ROOT/$_HANDLER"
+      <<<"$payload" "$LAMBDA_TASK_ROOT/$_HANDLER" >"$STDOUT" 2>"$STDERR"
+    else
+      # Handler is not executable - run via bash
+      _log "TRACE" "Executing shell script $LAMBDA_TASK_ROOT/$_HANDLER"
+      <<<"$payload" bash "$LAMBDA_TASK_ROOT/$_HANDLER" >"$STDOUT" 2>"$STDERR"
+    fi
+    HANDLER_EXIT_CODE=$?
+    set -e
+
+    if [ $HANDLER_EXIT_CODE -eq 0 ]; then
+      _log "TRACE" "$_HANDLER succeeded."
+      if [ -s "$STDERR" ]; then
+        _log "WARN" "$_HANDLER stderr: $(cat "$STDERR")"
+      fi
+      _send_response "$LAMBDA_REQUEST_ID" "$(cat "$STDOUT")"
+    else
+      _log "ERROR" "$_HANDLER failed with exit code $HANDLER_EXIT_CODE"
+      errData="$(jq --null-input --compact-output --rawfile stdout "$STDOUT" \
+                    --rawfile stderr "$STDERR" \
+                    --argjson exitCode "$HANDLER_EXIT_CODE" \
+        '{
+          errorMessage: $stderr,
+          errorType: "Handler.ExitError",
+          stdout: $stdout,
+          exitCode: $exitCode
+        }' || echo "{\"errorMessage\": \"Handler failed with exit code $HANDLER_EXIT_CODE\", \"errorType\": \"Handler.ExitError\"}")"
+
+      _send_error "$LAMBDA_REQUEST_ID" "$errData" "Handler.UnhandledError"
+    fi
+    rm -f "$STDOUT" "$STDERR"
+  done
+}
+
+###############################################################################
+#                               FUNCTION EXPORTS                              #
+###############################################################################
+# See STRUCTURED LOGGING
+export -f LOG
+# See EMBEDDED METRICS
+export -f M_new M_addMetric M_addDimension M_addProperty M_flush
+
+
+# Heuristic to check if script is sourced or executed directly.
+# If it's in the main process, it owns file descriptors 1, 2, 3.
+# Subshells inherit parent processes file descriptors, no need to remember with push/pop.
+# If the subshell can redirect stderr, that means we own it so we're probably in the main process.
+# Only start the runtime if it's the root process.
+(return 0 2>/dev/null) || _runtime

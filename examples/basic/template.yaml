@@ -1,0 +1,40 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Example Bash Lambda Runtime
+
+Globals:
+  Function:
+    Timeout: 30
+    MemorySize: 128
+
+Resources:
+  BashRuntimeLayer:
+    Type: AWS::Serverless::LayerVersion
+    Properties:
+      LayerName: bash-runtime
+      Description: Bash Lambda Runtime with structured logging and metrics
+      ContentUri: ../../build/layer
+      CompatibleRuntimes:
+        - provided.al2023
+
+  DemoFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: bash-demo
+      Handler: handler.sh
+      Runtime: provided.al2023
+      CodeUri: ./
+      Layers:
+        - !Ref BashRuntimeLayer
+      Environment:
+        Variables:
+          AWS_EMF_SERVICE_NAME: BashDemo
+          AWS_EMF_NAMESPACE: BashLambda
+
+Outputs:
+  DemoFunction:
+    Description: Demo Lambda Function ARN
+    Value: !GetAtt DemoFunction.Arn
+  DemoFunctionRole:
+    Description: IAM Role for Demo Function
+    Value: !GetAtt DemoFunctionRole.Arn
